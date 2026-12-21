@@ -260,12 +260,12 @@ const FH6=window.FH6={
 };
 /* значения валют в верхней панели лобби (панель пересоздаётся поздним слоем, поэтому обновляем сами) */
 const tick=()=>{try{const a=$('c1'),b=$('c2'),c=N(coins),g=String(gems);if(a&&a.textContent!==c)a.textContent=c;if(b&&b.textContent!==g)b.textContent=g;const w=$('fh6-wallet');if(w&&w.classList.contains('open'))FH6.fill()}catch(e){}};
-/* ===== АККАУНТЫ (локально, на этом устройстве) ===== */
+/* ===== АККАУНТЫ (на сервере) ===== */
 const KEYS=['g','fhn','fhid','fhAv','fhAvImg','fhDaily','fhCodes','fhEco500'];
 const adb=()=>{try{const d=JSON.parse(localStorage.fhAcc);return d&&d.u?d:{u:{},c:''}}catch(e){return{u:{},c:''}}},wdb=d=>{try{localStorage.fhAcc=JSON.stringify(d)}catch(e){}};
 const bundle=()=>{const o={};KEYS.forEach(k=>{try{const v=localStorage.getItem(k);if(v!=null)o[k]=v}catch(e){}});return o};
 const esc=t=>String(t).replace(/[<>&"']/g,'');
-FH6.mirror=()=>{if(FH6.lock)return;const d=adb();if(d.c&&d.u[d.c]){d.u[d.c].d=bundle();wdb(d)}};
+FH6.mirror=()=>{if(FH6.lock)return;const d=adb();if(d.c&&d.u[d.c]){const b=bundle();d.u[d.c].d=b;wdb(d);push(b)}};
 FH6.user=()=>{const d=adb();return d.c&&d.u[d.c]?d.u[d.c].n:''};
 const enc=t=>new TextEncoder().encode(t);
 async function hash(pw,salt){
@@ -275,31 +275,36 @@ async function hash(pw,salt){
 const reload=()=>{FH6.lock=true;setTimeout(()=>location.reload(),60)};
 const EMRE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const keyByEmail=(d,m)=>Object.keys(d.u).find(k=>(d.u[k].e||'')===m);
-FH6.setEmail=v=>{v=(v||'').trim().toLowerCase();const d=adb();if(!d.c||!d.u[d.c])return'Сначала войдите в аккаунт';if(!EMRE.test(v))return'Проверьте адрес почты';const o=keyByEmail(d,v);if(o&&o!==d.c)return'Эта почта уже используется';d.u[d.c].e=v;wdb(d);return''};
+FH6.setEmail=async v=>{v=(v||'').trim().toLowerCase();const d=adb();if(!d.c||!d.u[d.c])return'Сначала войдите в аккаунт';if(!EMRE.test(v))return'Проверьте адрес почты';let t='';try{t=localStorage.fhTok}catch(e){}const j=await api('email',{token:t||'',email:v});if(j.err)return j.err;d.u[d.c].e=v;wdb(d);return''};
+async function api(p,b){try{const r=await fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return await r.json()}catch(e){return{err:'Нет связи с сервером. Подождите минуту и попробуйте снова.'}}}
+function sess(j,nm){const d=adb(),key=j.nick.toLowerCase();d.c=key;d.u[key]={n:j.nick,e:j.email||'',d:j.data||{}};wdb(d);try{localStorage.fhTok=j.token;localStorage.fhRev=j.rev;localStorage.fhGuestOk=1;localStorage.fhLast=nm}catch(e){}}
+function applyData(j){FH6.lock=true;KEYS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});Object.keys(j.data||{}).forEach(k=>{try{localStorage.setItem(k,j.data[k])}catch(e){}});try{localStorage.fhn=j.nick}catch(e){}}
+let lp='',pt=0,busy=0,cf=0,pulled=true;try{pulled=!localStorage.fhTok}catch(e){}
+function push(b,f){let tok='';try{tok=localStorage.fhTok}catch(e){}if(!tok||cf||!pulled||(busy&&!f))return;if((b.fhAvImg||'').length>2e5){b=Object.assign({},b);delete b.fhAvImg}
+ const s=JSON.stringify(b);if(s===lp||(!f&&Date.now()-pt<8000))return;pt=Date.now();busy=1;
+ fetch('/api/save',{method:'POST',keepalive:true,body:JSON.stringify({token:tok,data:b,rev:+localStorage.fhRev||0})}).then(r=>r.json()).then(j=>{busy=0;if(j.conflict){cf=1;pull(1)}else if(j.rev!=null){try{localStorage.fhRev=j.rev}catch(e){}lp=s}}).catch(()=>{busy=0})}
+async function pull(force){let tok='';try{tok=localStorage.fhTok}catch(e){}if(!tok)return;const j=await api('me',{token:tok});
+ if(j.auth){try{localStorage.removeItem('fhTok')}catch(e){}pulled=true;return}if(j.rev==null)return;pulled=true;
+ if(force||+localStorage.fhRev!==j.rev){applyData(j);try{localStorage.fhRev=j.rev}catch(e){}const d=adb();if(d.c&&d.u[d.c]){d.u[d.c].d=j.data||{};wdb(d)}reload()}}
 async function doAuth(mode,nm,pw,em){
- nm=nm.trim();em=(em||'').trim().toLowerCase();const d=adb();
+ nm=nm.trim();em=(em||'').trim().toLowerCase();
  if(mode==='reg'){
   if(!/^[A-Za-zА-Яа-яЁё0-9_\-]{3,14}$/.test(nm))return'Ник: 3–14 символов, буквы, цифры, _ и -';
   if(em&&!EMRE.test(em))return'Проверьте адрес почты';
   if(pw.length<4)return'Пароль: минимум 4 символа';
-  const key=nm.toLowerCase();
-  if(d.u[key])return'Такой ник уже занят';
-  if(em&&keyByEmail(d,em))return'Эта почта уже используется';
-  const salt=Array.from(crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(8)):[1,2,3,4,5,6,7,8]).map(x=>x.toString(16).padStart(2,'0')).join('');
-  try{save()}catch(e){}
-  try{localStorage.fhn=nm}catch(e){}
-  d.u[key]={n:nm,s:salt,h:await hash(pw,salt),d:bundle()};if(em)d.u[key].e=em;d.c=key;wdb(d);
-  try{localStorage.fhGuestOk=1;localStorage.fhLast=em||nm}catch(e){}reload();return''}
+  try{localStorage.fhn=nm}catch(e){}try{save()}catch(e){}
+  const j=await api('register',{nick:nm,pw,email:em,data:bundle()});if(j.err)return j.err;
+  sess(j,em||nm);reload();return''}
  if(!nm)return'Введите ник или почту';
  if(pw.length<4)return'Пароль: минимум 4 символа';
- const key=nm.indexOf('@')>=0?(keyByEmail(d,nm.toLowerCase())||''):nm.toLowerCase();
- const u=d.u[key];if(!u||u.h!==await hash(pw,u.s))return'Неверный ник/почта или пароль';
- try{save()}catch(e){}FH6.mirror();FH6.lock=true;
- KEYS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});
- Object.keys(u.d||{}).forEach(k=>{try{localStorage.setItem(k,u.d[k])}catch(e){}});
- try{localStorage.fhn=u.n;localStorage.fhGuestOk=1;localStorage.fhLast=nm}catch(e){}
- d.c=key;wdb(d);reload();return''}
-FH6.logout=()=>{try{if(!localStorage.fhLast)localStorage.fhLast=FH6.user()}catch(x){}try{save()}catch(e){}FH6.mirror();FH6.lock=true;KEYS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});const d=adb();d.c='';wdb(d);try{localStorage.removeItem('fhGuestOk')}catch(e){}reload()};
+ try{save()}catch(e){}FH6.mirror();
+ let j=await api('login',{id:nm,pw});
+ if(j.nf){/* старый аккаунт, созданный только на этом устройстве: переносим на сервер */
+  const d=adb(),key=nm.indexOf('@')>=0?(keyByEmail(d,nm.toLowerCase())||''):nm.toLowerCase(),u=d.u[key];
+  if(u&&u.h&&u.h===await hash(pw,u.s))j=await api('register',{nick:u.n,pw,email:u.e||'',data:u.d||{}})}
+ if(j.nf)return'Неверный ник/почта или пароль';if(j.err)return j.err;
+ applyData(j);sess(j,nm);reload();return''}
+FH6.logout=()=>{try{if(!localStorage.fhLast)localStorage.fhLast=FH6.user()}catch(x){}try{save()}catch(e){}FH6.mirror();try{push(bundle(),1)}catch(e){}try{localStorage.removeItem('fhTok');localStorage.removeItem('fhRev')}catch(e){}FH6.lock=true;KEYS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});const d=adb();d.c='';wdb(d);try{localStorage.removeItem('fhGuestOk')}catch(e){}reload()};
 let amode='in';
 FH6.account=()=>{let w=$('fh6-ac');
  if(!w){document.body.insertAdjacentHTML('beforeend','<div id="fh6-ac"><div class="fh6-card" role="dialog" aria-label="Аккаунт"><button class="fh6-x" type="button" aria-label="Закрыть">×</button><h2>Аккаунт</h2><div id="fh6-acb"></div></div></div>');w=$('fh6-ac');
@@ -307,7 +312,7 @@ FH6.account=()=>{let w=$('fh6-ac');
    const t=e.target.closest('[data-am]');if(t){amode=t.dataset.am;FH6.fillAc();return}
    if(e.target.closest('#fh6-out')){FH6.logout();return}
    if(e.target.closest('#fh6-guest')){try{localStorage.fhGuestOk=1}catch(x){}w.classList.remove('open');return}
-   if(e.target.closest('#fh6-emb')){const m=FH6.setEmail($('fh6-em2').value);if(m){$('fh6-er').textContent=m}else FH6.fillAc();return}
+   if(e.target.closest('#fh6-emb')){const m=await FH6.setEmail($('fh6-em2').value);if(m){$('fh6-er').textContent=m}else FH6.fillAc();return}
    if(e.target.closest('#fh6-go')){const er=$('fh6-er'),btn=$('fh6-go');er.textContent='';btn.disabled=true;const m=await doAuth(amode==='reg'?'reg':'in',$('fh6-un').value,$('fh6-pw').value,$('fh6-em')?$('fh6-em').value:'');if(m){er.textContent=m;btn.disabled=false}}});
   w.addEventListener('keydown',e=>{if(e.key==='Enter'&&$('fh6-go'))$('fh6-go').click();e.stopPropagation()});
   w.addEventListener('keyup',e=>e.stopPropagation());
@@ -315,7 +320,7 @@ FH6.account=()=>{let w=$('fh6-ac');
  FH6.fillAc();w.classList.add('open')};
 FH6.fillAc=()=>{const b=$('fh6-acb'),u=FH6.user();if(!b)return;
  if(u){const d=adb(),r=d.u[d.c]||{},em=r.e||'';
-  b.innerHTML='<p>Вы вошли как</p><div class="fh6-bal"><span>👤 <b>'+esc(u)+'</b></span></div>'+(em?'<p>Почта для входа: <b>'+esc(em)+'</b></p>':'<p>Добавьте почту, чтобы входить по ней вместо ника.</p><input id="fh6-em2" class="fh6-fi" type="email" placeholder="Почта" maxlength="60" autocomplete="email" autocapitalize="off" spellcheck="false"><div id="fh6-er" class="fh6-er"></div><button class="fh6-pk" type="button" id="fh6-emb" style="justify-content:center">Сохранить почту</button>')+'<p>Прогресс, покупки и баланс сохраняются в этом аккаунте на этом устройстве.</p><button class="fh6-pk" type="button" id="fh6-out" style="justify-content:center">Выйти из аккаунта</button>';return}
+  b.innerHTML='<p>Вы вошли как</p><div class="fh6-bal"><span>👤 <b>'+esc(u)+'</b></span></div>'+(em?'<p>Почта для входа: <b>'+esc(em)+'</b></p>':'<p>Добавьте почту, чтобы входить по ней вместо ника.</p><input id="fh6-em2" class="fh6-fi" type="email" placeholder="Почта" maxlength="60" autocomplete="email" autocapitalize="off" spellcheck="false"><div id="fh6-er" class="fh6-er"></div><button class="fh6-pk" type="button" id="fh6-emb" style="justify-content:center">Сохранить почту</button>')+'<p>Прогресс, покупки и баланс хранятся на сервере: войти в аккаунт можно с любого устройства.</p><button class="fh6-pk" type="button" id="fh6-out" style="justify-content:center">Выйти из аккаунта</button>';return}
  const reg=amode==='reg';let last='';try{last=localStorage.fhLast||''}catch(e){}
  b.innerHTML='<div class="fh6-tabs"><button type="button" data-am="in" class="'+(amode==='in'?'on':'')+'">Вход</button><button type="button" data-am="reg" class="'+(reg?'on':'')+'">Регистрация</button></div>'
   +(reg?'<input id="fh6-un" class="fh6-fi" placeholder="Ник" maxlength="14" autocomplete="username" autocapitalize="off" spellcheck="false"><input id="fh6-em" class="fh6-fi" type="email" placeholder="Почта (необязательно)" maxlength="60" autocomplete="email" autocapitalize="off" spellcheck="false">'
@@ -325,7 +330,7 @@ FH6.fillAc=()=>{const b=$('fh6-acb'),u=FH6.user();if(!b)return;
   +'<button class="fh6-pk" type="button" id="fh6-guest" style="justify-content:center">Играть как гость</button>';
  if(!reg&&last){const i=$('fh6-un');i.value=last}};
 addEventListener('load',()=>setTimeout(()=>{try{if(!FH6.user()&&!localStorage.fhGuestOk)FH6.account()}catch(e){}},400));
-setInterval(()=>{try{FH6.mirror()}catch(e){}},1500);addEventListener('pagehide',()=>{try{FH6.mirror()}catch(e){}});
+setInterval(()=>{try{FH6.mirror()}catch(e){}},1500);addEventListener('pagehide',()=>{try{FH6.mirror();push(bundle(),1)}catch(e){}});setTimeout(pull,200);
 /* ===== ДОНАТ ===== настройте здесь */
 const DONATE_URL='';/* ссылка на вашу страницу оплаты (Boosty, DonationAlerts, ЮMoney и т.п.), например 'https://boosty.to/ваш-ник' */
 const DONATE_CODES={'FOREST100':100,'FOREST550':550,'FOREST1200':1200,'FOREST3000':3000};/* коды, которые вы выдаёте донатерам вручную: КОД: число кристаллов. Каждый код одноразовый */
